@@ -1,0 +1,7 @@
+track_drive:
+  ros__parameters:
+    camera_timeout_s: 0.40  # Stop when no camera frame arrives for this long.
+    lidar_timeout_s: 0.50   # Stop when no LiDAR scan arrives for this long.
+    lidar_front_deg: 180.0  # LiDAR angle that points to the car's front (0 deg points to the rear).
+    drive_speed: 99         # Example forward speed (98-119 forward, 90 neutral).
+    # Add your own parameters here and declare them in TrackDrive.__init__.
