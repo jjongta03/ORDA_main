@@ -1,0 +1,10 @@
+# 용량이 크거나 공개하면 안 되는 자료
+bags/
+official_docs/
+orda_car.zip
+
+# 빌드 결과
+__pycache__/
+build/
+install/
+log/

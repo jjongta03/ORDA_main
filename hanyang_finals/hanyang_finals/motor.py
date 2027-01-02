@@ -25,11 +25,16 @@ ARDUINO_PORT = '/dev/arduino'
 ARDUINO_STARTUP_S = 4.0
 ARDUINO_READY = b'=== Simple RC Servo Serial Receiver ==='
 MOTOR_PERIOD_S = 1.0 / 30
+MAX_STEER_STEP = 15  # 대회 규정: 명령 1회당 조향 변화 최대 15 (서보모터 보호)
 
 
 def motor_packet(steer, speed):
     fields = (3, steer, speed, 0, 0)
     return bytes((0xEA, *fields, (-sum(fields)) & 0xFF, 0x03))
+
+
+def limit_steer(previous, target):
+    return max(previous - MAX_STEER_STEP, min(previous + MAX_STEER_STEP, target))
 
 
 def open_arduino(port):
@@ -69,6 +74,7 @@ class MotorSerial(Node):
             raise
         self.command = NEUTRAL
         self.command_at = -math.inf
+        self.steer = NEUTRAL[0]     # 마지막으로 보낸 조향값
         self.create_subscription(Int16MultiArray, 'motor_topic', self.on_command, 1)
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(MOTOR_PERIOD_S, self.send_command, clock=self.steady_clock)
@@ -85,12 +91,21 @@ class MotorSerial(Node):
     def send_command(self):
         now = time.monotonic()
         command = self.command if now - self.command_at <= 0.25 else NEUTRAL
-        write_motor_command(self.serial, command)
+        self.write_limited(command)
         self.serial.read(1024)  # Drain the firmware's startup and per-command debug lines.
+
+    def write_limited(self, command):
+        steer = limit_steer(self.steer, command[0])
+        write_motor_command(self.serial, (steer, command[1]))
+        self.steer = steer
 
     def stop(self):
         try:
-            write_motor_command(self.serial, NEUTRAL)
+            # 구동은 바로 멈추고 조향만 나눠서 중앙으로 되돌림
+            self.write_limited(NEUTRAL)
+            while self.steer != NEUTRAL[0]:
+                time.sleep(MOTOR_PERIOD_S)
+                self.write_limited(NEUTRAL)
         except OSError as exc:
             self.get_logger().error(f'Failed to send neutral to Arduino: {exc}')
         finally:

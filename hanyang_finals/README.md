@@ -1,9 +1,29 @@
 # hanyang_finals — 본선 참가자 패키지
 
 패키지 위치: `/home/huins/hanyang_finals`
-주행 알고리즘을 작성할 파일: `/home/huins/hanyang_finals/hanyang_finals/driving.py`의 `compute_command()`
+주행 판단 파일: `/home/huins/hanyang_finals/hanyang_finals/driving.py`의 `compute_command()`
 
 ---
+
+## 짧은 명령 (차량에서 이것만 써도 됩니다)
+
+```bash
+git clone -b lane-driving https://github.com/jjongta03/ORDA_main.git ~/ORDA_main
+bash ~/ORDA_main/hanyang_finals/orda.sh install
+```
+→ 기존 `~/hanyang_finals`는 이름을 바꿔 보관하고 새 코드를 설치합니다. 이후 업데이트는 `git -C ~/ORDA_main pull` 다음에 `install`을 다시 실행합니다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `bash ~/hanyang_finals/orda.sh check` | 카메라·라이다 화면과 모터 연결 확인 (차는 움직이지 않음) |
+| `bash ~/hanyang_finals/orda.sh preview` | 모터 없이 차선 판단만 확인 |
+| `bash ~/hanyang_finals/orda.sh drive` | 실제 주행 준비 |
+| `bash ~/hanyang_finals/orda.sh key` | 출발·정지·조향 조정 키 (다른 터미널) |
+| `bash ~/hanyang_finals/orda.sh record` | `~/bags`에 녹화 (다른 터미널) |
+
+장치 경로가 다르면 앞에 붙입니다. 예: `CAMERA=/dev/video2 bash ~/hanyang_finals/orda.sh drive`
+
+아래는 같은 일을 직접 하는 방법입니다.
 
 ## 1. 처음 한 번: 빌드
 
@@ -60,7 +80,12 @@ ros2 launch hanyang_finals drive.launch.py camera_device:=/dev/video0 lidar_port
 ```bash
 ros2 launch hanyang_finals drive.launch.py camera_device:=/dev/video0 lidar_port:=/dev/ttyUSB0
 ```
-→ 실제 주행. 종료는 `Ctrl+C` (종료 시 중립을 보냄).
+→ 실제 주행. 차선을 찾으면 `ready` 상태로 기다리고, 아래 키를 눌러야 출발합니다. 종료는 `Ctrl+C` (종료 시 중립을 보냄).
+
+```bash
+ros2 run hanyang_finals start_key
+```
+→ (다른 터미널) 엔터를 누르면 출발, 스페이스바나 `q`는 정지. `+ - [ ]`는 조향 조정(아래 "조향 맞추기"). 이 창을 닫아도 차는 멈추지 않습니다.
 
 ```bash
 ros2 topic echo /hanyang_finals/status
@@ -76,11 +101,35 @@ ros2 run hanyang_finals lidar_view
 
 ---
 
+## 조향 맞추기 (재지 않고 달리면서)
+
+연습 주행 중 `start_key` 창에서 차를 보며 누릅니다. 바로 적용됩니다.
+
+| 차의 모습 | 누를 키 |
+|---|---|
+| 코너에서 바깥쪽으로 밀림 | `+` |
+| 코너에서 안쪽 선을 밟음 | `-` |
+| 직선에서 왼쪽으로 치우침 | `]` |
+| 직선에서 오른쪽으로 치우침 | `[` |
+
+직선을 먼저 맞추고 코너를 맞춥니다. 한 번에 2~3번만 누르고 다시 지켜보세요.
+주행 창에 나오는 `steer_per_deg`와 `steer_center` 값을 `config/drive.yaml`에 적어야 다음 실행에도 유지됩니다.
+
+## 녹화로 차선 인식 시험 (PC, ROS 없이 가능)
+
+```bash
+python tools/replay_lane.py bags/<녹화폴더> 결과.mp4
+```
+→ `ORDA_main` 폴더에서 실행합니다. 초록 선은 차로 중앙, 파란 선은 찾은 차선입니다.
+
+---
+
 ## 고칠 파일
 
 | 파일 | 내용 |
 |---|---|
-| `/home/huins/hanyang_finals/hanyang_finals/driving.py` | `compute_command(image, scan)`에 주행 알고리즘 작성 |
+| `/home/huins/hanyang_finals/hanyang_finals/driving.py` | `compute_command(image, scan)`: 주행 판단 |
+| `/home/huins/hanyang_finals/hanyang_finals/lane.py` | 차선 인식, 조향 각도 계산, 카메라 보정값 |
 | `/home/huins/hanyang_finals/config/drive.yaml` | 주행 파라미터 |
 
 `compute_command(image, scan)`:
@@ -109,4 +158,6 @@ ros2 run hanyang_finals lidar_view
 - 카메라 0.4초, 라이다 0.5초 넘게 끊기면 중립
 - `compute_command()`에서 예외가 나면 중립
 - 모터 명령이 0.25초 넘게 끊기면 중립
+- 차선을 0.5초 넘게 놓치면 중립
+- 조향은 명령 1회당 최대 15까지만 변화 (`motor.py`)
 - 단, 시리얼 케이블이 빠지면 Arduino가 마지막 명령을 유지하므로 PC로 멈출 수 없습니다.

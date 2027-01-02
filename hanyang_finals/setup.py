@@ -16,6 +16,7 @@ setup(
         'camera = hanyang_finals.camera:main',
         'drive = hanyang_finals.driving:main',
         'lidar_view = hanyang_finals.lidar_view:main',
+        'start_key = hanyang_finals.start_key:main',
         'motor_serial = hanyang_finals.motor:motor_main',
         'motor_check = hanyang_finals.motor:motor_check_main',
     ]},

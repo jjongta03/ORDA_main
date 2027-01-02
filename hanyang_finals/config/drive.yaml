@@ -3,5 +3,12 @@ track_drive:
     camera_timeout_s: 0.40  # Stop when no camera frame arrives for this long.
     lidar_timeout_s: 0.50   # Stop when no LiDAR scan arrives for this long.
     lidar_front_deg: 180.0  # LiDAR angle that points to the car's front (0 deg points to the rear).
-    drive_speed: 99         # Example forward speed (98-119 forward, 90 neutral).
+    drive_speed: 99         # Forward speed (98-119 forward, 90 neutral).
+    wait_for_start: true    # Wait for a key press in `ros2 run hanyang_finals start_key`.
+    lookahead_m: 0.65       # Rear axle to steering target. Raise to about 0.85 for fast driving.
+    wheelbase_m: 0.27
+    camera_to_rear_axle_m: 0.35
+    steer_per_deg: 2.2      # Larger turns more in corners (+ and - keys in start_key).
+    steer_center: 90.0      # Steer command that drives straight ([ and ] keys in start_key).
+    lane_lost_stop_s: 0.5   # Stop when the lane is not found for this long.
     # Add your own parameters here and declare them in TrackDrive.__init__.

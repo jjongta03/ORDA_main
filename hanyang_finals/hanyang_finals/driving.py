@@ -1,7 +1,7 @@
-"""참가자 주행 노드 스켈레톤.
+"""참가자 주행 노드.
 
 카메라와 라이다를 받아 30 Hz로 [steer, speed]를 /motor에 보냅니다.
-주행 판단은 compute_command() 한 곳에 작성하면 됩니다.
+차선 인식은 lane.py, 주행 판단은 compute_command()에 있습니다.
 
 명령 값
   steer: 45 왼쪽 끝, 90 직진, 135 오른쪽 끝
@@ -21,13 +21,21 @@ from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import Int16MultiArray, String
+from std_msgs.msg import Bool, Int16MultiArray, String
 
+from hanyang_finals.lane import LaneTracker, pursuit_angle
 from hanyang_finals.motor import MOTOR_PERIOD_S, NEUTRAL, spin_node
 
 
 STEER_RANGE = (45, 135)
 SPEED_RANGE = (90, 119)
+# start_key에서 보내는 조정: 이름 -> (파라미터, 변화량, 최소, 최대)
+TUNING = {
+    'stronger': ('steer_per_deg', 0.1, 1.2, 3.5),
+    'weaker': ('steer_per_deg', -0.1, 1.2, 3.5),
+    'left': ('steer_center', -1.0, 80.0, 100.0),
+    'right': ('steer_center', 1.0, 80.0, 100.0),
+}
 
 
 class TrackDrive(Node):
@@ -38,7 +46,14 @@ class TrackDrive(Node):
             'camera_timeout_s': 0.40,   # 이 시간 넘게 영상이 없으면 정지
             'lidar_timeout_s': 0.50,    # 이 시간 넘게 스캔이 없으면 정지
             'lidar_front_deg': 180.0,   # 차량 정면 방향의 라이다 각도 (이 차량은 0°가 뒤쪽)
-            'drive_speed': 99,          # 예시용 기본 전진 속도
+            'drive_speed': 99,          # 기본 전진 속도
+            'wait_for_start': True,     # true: start_key에서 키를 눌러야 출발
+            'lookahead_m': 0.65,        # 뒷바퀴 축에서 조향 목표점까지 거리 (빠르게 달릴 땐 0.85 정도로 키움)
+            'wheelbase_m': 0.27,        # 앞뒤 바퀴 축 사이 거리
+            'camera_to_rear_axle_m': 0.35,
+            'steer_per_deg': 2.2,       # 클수록 코너에서 많이 꺾음 (start_key의 + - 키로 조정)
+            'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
+            'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
         }
         self.config = {name: self.declare_parameter(name, value).value for name, value in defaults.items()}
 
@@ -46,6 +61,10 @@ class TrackDrive(Node):
         self.image = None           # 최신 카메라 영상 (BGR, numpy)
         self.scan = None            # 최신 LaserScan 메시지
         self.camera_at = self.lidar_at = -math.inf
+        self.lane = LaneTracker()
+        self.lane_image = None      # 차선 인식에 마지막으로 쓴 영상
+        self.lane_at = -math.inf    # 차선을 마지막으로 찾은 시각
+        self.started = not self.config['wait_for_start']
 
         self.motor_pub = None
         if self.config['enable_motion']:
@@ -54,6 +73,8 @@ class TrackDrive(Node):
         self.create_subscription(Image, 'camera_topic', self.on_image, QoSProfile(
             depth=1, reliability=qos_profile_sensor_data.reliability))
         self.create_subscription(LaserScan, 'lidar_topic', self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(Bool, '/hanyang_finals/start', self.on_start, 1)
+        self.create_subscription(String, '/hanyang_finals/tune', self.on_tune, 10)
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(MOTOR_PERIOD_S, self.control, clock=self.steady_clock)
         mode = '모터 명령 발행' if self.motor_pub else '미리보기 모드 (모터 명령 발행 꺼짐)'
@@ -72,6 +93,21 @@ class TrackDrive(Node):
         self.scan = message
         self.lidar_at = time.monotonic()
 
+    def on_start(self, message):
+        if message.data != self.started:
+            self.started = message.data
+            if self.started:            # 출발 위치에서 차선을 새로 찾은 뒤 움직임
+                self.lane.reset()
+                self.lane_image, self.lane_at = None, -math.inf
+            self.get_logger().info('출발' if self.started else '정지')
+
+    def on_tune(self, message):
+        if message.data in TUNING:
+            name, step, low, high = TUNING[message.data]
+            self.config[name] = round(min(max(self.config[name] + step, low), high), 2)
+            self.get_logger().info(f'조향 조정: steer_per_deg: {self.config["steer_per_deg"]}, '
+                                   f'steer_center: {self.config["steer_center"]} (유지하려면 drive.yaml에 적기)')
+
     def scan_points(self, scan):
         """유효한 라이다 점을 차량 좌표(m)로: x 앞(+), y 왼쪽(+)."""
         distances = np.asarray(scan.ranges, dtype=float)
@@ -82,16 +118,27 @@ class TrackDrive(Node):
 
     # ------------------------------------------------------------------ 주행 판단
     def compute_command(self, image, scan):
-        """여기에 주행 알고리즘을 작성하세요.
+        """차로 중앙을 따라 주행. 반환: (steer, speed, state)
 
-        image: 최신 카메라 영상 (numpy, BGR, 기본 640x480)
-        scan:  최신 sensor_msgs/LaserScan (self.scan_points(scan)으로 x, y 배열을 얻을 수 있음)
-        반환:  (steer, speed, state)  state는 상태 토픽에 표시할 짧은 문자열
-
-        예) 차선 검출 → 조향 오차 → PID, 라이다로 전방 장애물 확인, 신호등 인식 등
+        image: 최신 카메라 영상 (numpy, BGR, 640x480)
+        scan:  최신 sensor_msgs/LaserScan (차선 주행에서는 아직 쓰지 않음)
         """
-        # TODO: 차선 인식과 제어를 구현하세요. 지금은 정지 상태를 유지합니다.
-        return NEUTRAL[0], NEUTRAL[1], 'todo'
+        now = time.monotonic()
+        if image is not self.lane_image:    # 제어(30 Hz)가 카메라(20 Hz)보다 빨라 새 영상만 처리
+            self.lane_image = image
+            if self.lane.update(image):
+                self.lane_at = now
+
+        angle = pursuit_angle(self.lane.lane, self.config['lookahead_m'],
+                              self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'])
+        steer = self.config['steer_center'] - self.config['steer_per_deg'] * angle
+        lost_for = now - self.lane_at
+        if lost_for > self.config['lane_lost_stop_s']:
+            return NEUTRAL[0], NEUTRAL[1], 'lane_lost'
+        if not self.started:
+            return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f})'
+        state = 'lane_hold' if self.lane.lost_frames else 'lane'
+        return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f}'
 
     # ------------------------------------------------------------------ 30 Hz 제어 루프
     def control(self):
