@@ -31,6 +31,7 @@ from hanyang_finals.signal_stop import RedStop
 
 STEER_RANGE = (45, 135)
 SPEED_RANGE = (90, 119)
+START_FRAMES = 5            # 출발하려면 차선이 이만큼 연속으로 확실해야 함
 # start_key에서 보내는 조정: 이름 -> (파라미터, 변화량, 최소, 최대)
 TUNING = {
     'stronger': ('steer_per_deg', 0.1, 1.2, 3.5),
@@ -57,6 +58,7 @@ class TrackDrive(Node):
             'camera_to_rear_axle_m': 0.35,
             'steer_per_deg': 2.2,       # 클수록 코너에서 많이 꺾음 (start_key의 + - 키로 조정)
             'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
+            'start_confidence': 0.5,    # 출발할 때 필요한 차선 신뢰도 (달리는 중에는 더 낮아도 됨)
             'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
             'inner_line_m': 0.0,        # 1랩에서 차로 중앙보다 안쪽 선으로 붙는 거리 (0: 중앙, 0.18: 선 위)
             'cone_hold_s': 4.0,         # 라바콘이 화면에서 사라진 뒤 차로 중앙을 유지하는 시간 (라이다가 못 봤을 때)
@@ -77,6 +79,8 @@ class TrackDrive(Node):
         self.lane_image = None      # 차선 인식에 마지막으로 쓴 영상
         self.lane_at = -math.inf    # 차선을 마지막으로 찾은 시각
         self.signal = RedStop(self.config['stop_gap_m'], self.config['stop_delay_s'])
+        self.sure_frames = 0        # 차선이 연속으로 확실했던 영상 수
+        self.lane_checked = False   # 출발 후 차선을 확실히 확인했으면 True
         self.first_lap = True       # 빨간불 정지 후 다시 출발하면 False
         self.inner = 0.0            # 지금 목표로 하는 안쪽 이동 거리 (m)
         self.inner_at = -math.inf
@@ -119,6 +123,7 @@ class TrackDrive(Node):
             if self.started:            # 출발 위치에서 차선을 새로 찾은 뒤 움직임
                 self.lane.reset()
                 self.signal.reset()
+                self.sure_frames, self.lane_checked = 0, False
                 self.first_lap, self.inner = True, 0.0
                 self.lane_image, self.lane_at = None, -math.inf
             self.get_logger().info('출발' if self.started else '정지')
@@ -169,8 +174,13 @@ class TrackDrive(Node):
         if image is not self.lane_image:    # 제어(30 Hz)가 카메라(20 Hz)보다 빨라 새 영상만 처리
             self.lane_image = image
             begin = time.perf_counter()
-            if self.lane.update(image):
+            found = self.lane.update(image)
+            if found:
                 self.lane_at = now
+            sure = found and self.lane.confidence > self.config['start_confidence']
+            self.sure_frames = self.sure_frames + 1 if sure else 0
+            if self.lane.first:             # 오래 놓쳐 처음부터 다시 찾는 중
+                self.lane_checked = False
             self.signal.look(image, self.lane.lane, now)
             if cone_beside_lane(image, self.lane.lane):
                 self.cone_camera_at = now
@@ -203,8 +213,11 @@ class TrackDrive(Node):
         lost_for = now - self.lane_at
         if lost_for > self.config['lane_lost_stop_s']:
             return NEUTRAL[0], NEUTRAL[1], 'lane_lost'
+        if not self.lane_checked and self.sure_frames < START_FRAMES:
+            return NEUTRAL[0], NEUTRAL[1], f'lane_check conf={self.lane.confidence:.2f} (steer would be {steer:.0f}, {info})'
         if not self.started:
             return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f}, {info})'
+        self.lane_checked = True
         state = 'lane_hold' if self.lane.lost_frames else 'lane'
         return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f} {info}'
 

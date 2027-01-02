@@ -178,6 +178,7 @@ python tools/replay_lane.py bags/<녹화폴더> 결과.mp4
 - 카메라 0.4초, 라이다 0.5초 넘게 끊기면 중립
 - `compute_command()`에서 예외가 나면 중립
 - 모터 명령이 0.25초 넘게 끊기면 중립
+- 차선이 5장 연속 확실할 때만(신뢰도 0.5 초과, `start_confidence`) `ready`가 되고 출발함. 그전에는 `lane_check`
 - 차선을 0.5초 넘게 놓치면 중립
 - 조향은 명령 1회당 최대 15까지만 변화 (`motor.py`)
 - 단, 시리얼 케이블이 빠지면 Arduino가 마지막 명령을 유지하므로 PC로 멈출 수 없습니다.

@@ -10,6 +10,7 @@ track_drive:
     camera_to_rear_axle_m: 0.35
     steer_per_deg: 2.2      # Larger turns more in corners (+ and - keys in start_key).
     steer_center: 90.0      # Steer command that drives straight ([ and ] keys in start_key).
+    start_confidence: 0.5   # Lane confidence needed to start (5 frames in a row). Driving accepts less.
     lane_lost_stop_s: 0.5   # Stop when the lane is not found for this long.
     inner_line_m: 0.0       # Lap 1: shift from the lane centre toward the inner line (0 centre, 0.18 on the line).
     cone_hold_s: 4.0        # Stay centred this long after a cone beside the inner line leaves the view.

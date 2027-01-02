@@ -81,6 +81,7 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 | `light=` `red`/`green`/`-` | 보이는 신호등 색(주황불이나 안 보이면 `-`). 신호등 앞에 차를 두고 색을 바꿔 가며 맞는지 확인 |
 | `checker=0.45m` | 카메라에서 체커보드까지 거리. 자로 잰 값과 5 cm 넘게 다르면 사용자에게 알림 |
 | `cone=camera` `cone=lidar` `cone=camera+lidar` | 안쪽(왼쪽) 선 옆 라바콘을 찾은 센서. 아래 "라바콘 확인" 참고 |
+| `lane_check conf=0.35` | 차선이 아직 확실하지 않아 출발하지 않는 상태. 차로 위에서도 계속 나오면 `conf` 값과 카메라 화면을 사용자에게 보여 줌 |
 | `lane_lost`가 계속 | 카메라에 차선이 안 보이거나 카메라 각도가 바뀜. 카메라 화면을 확인 |
 | `waiting_camera`, `waiting_lidar`가 계속 | 해당 센서 입력 없음. 로그에서 오류 확인 |
 
