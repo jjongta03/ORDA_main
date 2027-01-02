@@ -164,6 +164,16 @@ def cone_beside_lane(image, lane):
     return bool((green.mean(axis=1) > 0.25).any())
 
 
+def object_beside_lane(x, y, lane):
+    """라이다 점(카메라 기준 m) 중 안쪽 선 옆이나 차 왼쪽 옆에 있는 것이 있으면 True."""
+    ahead = (x > 0.3) & (x < 1.5)
+    side = signed_distance(x, y, lane)
+    beside_line = ahead & (side > LANE_WIDTH / 2 - 0.02) & (side < LANE_WIDTH / 2 + 0.20)
+    # 카메라에 안 보이는 차 옆은 차로 곡선 대신 차 기준으로 봄 (뒤 범퍼 10 cm 뒤까지)
+    beside_car = (x > -0.54) & (x <= 0.3) & (y > 0.11) & (y < 0.42)
+    return bool((beside_line | beside_car).any())
+
+
 def pursuit_angle(lane, lookahead, wheelbase, camera_to_rear_axle, left=0.0):
     """중앙선(또는 중앙선에서 왼쪽으로 left m) 위 목표점으로 가기 위한 앞바퀴 각도(도, 왼쪽 +)."""
     steps = np.linspace(-X_REF, 1.4 - X_REF, 141)

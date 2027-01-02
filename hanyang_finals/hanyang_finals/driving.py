@@ -11,6 +11,7 @@
 명령이 0.25초 이상 끊기거나 범위를 벗어나면 모터 브리지(motor_serial)가 중립을 보냅니다.
 """
 
+from collections import deque
 import math
 import time
 
@@ -23,7 +24,7 @@ from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
 from std_msgs.msg import Bool, Int16MultiArray, String
 
-from hanyang_finals.lane import LaneTracker, cone_beside_lane, pursuit_angle
+from hanyang_finals.lane import LaneTracker, cone_beside_lane, object_beside_lane, pursuit_angle
 from hanyang_finals.motor import MOTOR_PERIOD_S, NEUTRAL, spin_node
 from hanyang_finals.signal_stop import RedStop
 
@@ -58,7 +59,10 @@ class TrackDrive(Node):
             'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
             'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
             'inner_line_m': 0.0,        # 1랩에서 차로 중앙보다 안쪽 선으로 붙는 거리 (0: 중앙, 0.18: 선 위)
-            'cone_hold_s': 4.0,         # 라바콘이 화면에서 사라진 뒤 차로 중앙을 유지하는 시간
+            'cone_hold_s': 4.0,         # 라바콘이 화면에서 사라진 뒤 차로 중앙을 유지하는 시간 (라이다가 못 봤을 때)
+            'cone_lidar': True,         # 라이다로도 안쪽 선 옆 라바콘을 확인
+            'cone_clear_s': 1.0,        # 라이다로 라바콘을 지나친 것을 확인한 뒤 기다리는 시간
+            'lidar_to_camera_m': 0.08,  # 라이다에서 카메라까지 앞쪽 거리
             'red_stop': True,           # 빨간불이면 체커보드 앞에서 정지, 초록불에 출발
             'stop_gap_m': 0.11,         # 정지했을 때 카메라와 체커보드 사이 거리 (크게 하면 더 일찍 섬)
             'stop_delay_s': 0.1,        # 영상 지연과 차가 서는 데 걸리는 시간
@@ -75,7 +79,10 @@ class TrackDrive(Node):
         self.signal = RedStop(self.config['stop_gap_m'], self.config['stop_delay_s'])
         self.first_lap = True       # 빨간불 정지 후 다시 출발하면 False
         self.inner = 0.0            # 지금 목표로 하는 안쪽 이동 거리 (m)
-        self.cone_at = self.inner_at = -math.inf
+        self.inner_at = -math.inf
+        self.cone_camera_at = self.cone_lidar_at = -math.inf    # 안쪽 선 옆 라바콘을 마지막으로 본 시각
+        self.cone_scan = None       # 라바콘 확인에 마지막으로 쓴 스캔
+        self.cone_hits = deque(maxlen=4)
         self.lane_ms = 0.0          # 영상 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
 
@@ -133,10 +140,18 @@ class TrackDrive(Node):
         return distances[valid] * np.cos(bearings[valid]), distances[valid] * np.sin(bearings[valid])
 
     # ------------------------------------------------------------------ 주행 판단
+    def cone_near(self, now):
+        """안쪽 선 옆에 라바콘이 있거나 아직 다 지나치지 않았으면 True."""
+        if now - self.cone_lidar_at < self.config['cone_clear_s']:
+            return True
+        # 카메라에서 사라진 뒤 라이다가 이어서 봤다면, 라이다에서도 사라졌을 때 지나친 것
+        passed = self.cone_lidar_at > self.cone_camera_at + 0.3
+        return not passed and now - self.cone_camera_at < self.config['cone_hold_s']
+
     def inner_offset(self, now):
         """1랩에서 안쪽 선 쪽으로 붙을 거리(m). 라바콘 옆과 체커보드 앞에서는 차로 중앙(0)으로 돌아옴."""
         target = self.config['inner_line_m']
-        if (not self.started or not self.first_lap or now - self.cone_at < self.config['cone_hold_s']
+        if (not self.started or not self.first_lap or self.cone_near(now)
                 or self.signal.remaining is not None):
             target = 0.0
         step = min(now - self.inner_at, 0.1)
@@ -148,7 +163,7 @@ class TrackDrive(Node):
         """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지. 반환: (steer, speed, state)
 
         image: 최신 카메라 영상 (numpy, BGR, 640x480)
-        scan:  최신 sensor_msgs/LaserScan (차선 주행에서는 아직 쓰지 않음)
+        scan:  최신 sensor_msgs/LaserScan (안쪽 선 옆 라바콘 확인에 씀)
         """
         now = time.monotonic()
         if image is not self.lane_image:    # 제어(30 Hz)가 카메라(20 Hz)보다 빨라 새 영상만 처리
@@ -157,9 +172,16 @@ class TrackDrive(Node):
             if self.lane.update(image):
                 self.lane_at = now
             self.signal.look(image, self.lane.lane, now)
-            if self.config['inner_line_m'] > 0 and cone_beside_lane(image, self.lane.lane):
-                self.cone_at = now
+            if cone_beside_lane(image, self.lane.lane):
+                self.cone_camera_at = now
             self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
+
+        if self.config['cone_lidar'] and scan is not self.cone_scan:
+            self.cone_scan = scan
+            x, y = self.scan_points(scan)
+            self.cone_hits.append(object_beside_lane(x - self.config['lidar_to_camera_m'], y, self.lane.lane))
+            if self.cone_hits[-1] and sum(self.cone_hits) >= 2:     # 한 번 튄 점은 무시
+                self.cone_lidar_at = now
 
         angle = pursuit_angle(self.lane.lane, self.config['lookahead_m'],
                               self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'],
@@ -169,6 +191,9 @@ class TrackDrive(Node):
         info = f'light={light}'
         if self.signal.remaining is not None:
             info += f' checker={self.signal.remaining:.2f}m'
+        seen = [name for name, at in (('camera', self.cone_camera_at), ('lidar', self.cone_lidar_at)) if now - at < 0.3]
+        if seen:
+            info += f' cone={"+".join(seen)}'
         if self.inner > 0.005:
             info += f' inner={self.inner:.2f}m'
         info += f' {self.lane_ms:.0f} ms'

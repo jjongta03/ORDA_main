@@ -13,6 +13,9 @@ track_drive:
     lane_lost_stop_s: 0.5   # Stop when the lane is not found for this long.
     inner_line_m: 0.0       # Lap 1: shift from the lane centre toward the inner line (0 centre, 0.18 on the line).
     cone_hold_s: 4.0        # Stay centred this long after a cone beside the inner line leaves the view.
+    cone_lidar: true        # Also look for cones beside the inner line with the LiDAR.
+    cone_clear_s: 1.0       # Extra time near the lane centre after the LiDAR shows the cone is passed.
+    lidar_to_camera_m: 0.08 # Camera position ahead of the LiDAR.
     red_stop: true          # Stop before the checkerboard on a red light, go again on green.
     stop_gap_m: 0.11        # Camera to checkerboard distance when stopped. Raise it to stop earlier.
     stop_delay_s: 0.1       # Image delay plus the time the car needs to stop.

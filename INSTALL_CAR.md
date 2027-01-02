@@ -80,10 +80,25 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 | `ms`가 50 이상 | 카메라(20 Hz)를 따라가지 못함. **주행하지 말고** 사용자에게 알림 |
 | `light=` `red`/`green`/`-` | 보이는 신호등 색(주황불이나 안 보이면 `-`). 신호등 앞에 차를 두고 색을 바꿔 가며 맞는지 확인 |
 | `checker=0.45m` | 카메라에서 체커보드까지 거리. 자로 잰 값과 5 cm 넘게 다르면 사용자에게 알림 |
+| `cone=camera` `cone=lidar` `cone=camera+lidar` | 안쪽(왼쪽) 선 옆 라바콘을 찾은 센서. 아래 "라바콘 확인" 참고 |
 | `lane_lost`가 계속 | 카메라에 차선이 안 보이거나 카메라 각도가 바뀜. 카메라 화면을 확인 |
 | `waiting_camera`, `waiting_lidar`가 계속 | 해당 센서 입력 없음. 로그에서 오류 확인 |
 
 시작 직후 몇 줄의 `waiting_*`는 정상입니다.
+
+### 라바콘 확인 (preview를 켠 채로)
+
+사용자에게 라바콘 하나를 아래 위치에 차례로 놓아 달라고 하고 `cone=` 값을 기록합니다.
+
+| 라바콘 위치 | 정상 |
+|---|---|
+| 없음 | `cone=`이 나오지 않음 |
+| 차 앞 50 cm~1 m, 왼쪽 선 바로 바깥 | `camera+lidar` |
+| 차 왼쪽 바로 옆, 차에서 15 cm | `lidar` |
+| 차 오른쪽 옆 | 나오지 않음 (나오면 좌우가 반대이니 주행하지 말고 사용자에게 알림) |
+
+주행 중 상태에 `waiting_camera`가 나오면 카메라 영상이 0.4초 넘게 끊긴 것입니다. 반복되면 빨간불을 놓칠 수 있으니 사용자에게 알립니다.
+`ros2 topic hz /camera/image_raw`가 15 이상이면 정상입니다.
 
 ## 6단계. 사용자에게 보고
 
@@ -92,6 +107,7 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 - 설치 성공 여부와 백업 폴더 이름
 - 장치 3개의 상태
 - `steer would be` 값의 범위와 `ms` 최댓값
+- 라바콘 위치별 `cone=` 값
 - 해결하지 못한 오류의 원문
 
 그다음 사용자가 직접 할 일을 안내합니다.
