@@ -64,6 +64,7 @@ class TrackDrive(Node):
         self.lane = LaneTracker()
         self.lane_image = None      # 차선 인식에 마지막으로 쓴 영상
         self.lane_at = -math.inf    # 차선을 마지막으로 찾은 시각
+        self.lane_ms = 0.0          # 차선 인식 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
 
         self.motor_pub = None
@@ -126,8 +127,10 @@ class TrackDrive(Node):
         now = time.monotonic()
         if image is not self.lane_image:    # 제어(30 Hz)가 카메라(20 Hz)보다 빨라 새 영상만 처리
             self.lane_image = image
+            begin = time.perf_counter()
             if self.lane.update(image):
                 self.lane_at = now
+            self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
 
         angle = pursuit_angle(self.lane.lane, self.config['lookahead_m'],
                               self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'])
@@ -136,9 +139,9 @@ class TrackDrive(Node):
         if lost_for > self.config['lane_lost_stop_s']:
             return NEUTRAL[0], NEUTRAL[1], 'lane_lost'
         if not self.started:
-            return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f})'
+            return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f}, {self.lane_ms:.0f} ms)'
         state = 'lane_hold' if self.lane.lost_frames else 'lane'
-        return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f}'
+        return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f} {self.lane_ms:.0f} ms'
 
     # ------------------------------------------------------------------ 30 Hz 제어 루프
     def control(self):

@@ -1,0 +1,114 @@
+# 차량 설치 안내 (차량의 Claude가 읽고 실행하는 문서)
+
+이 문서는 차량(Jetson Orin NX, Ubuntu 22.04, ROS 2 Humble) 안에서 실행 중인 Claude Code를 위한 것입니다.
+사용자가 이 문서대로 설치해 달라고 하면 아래 순서로 진행하세요. 사용자에게는 한국어로 쉽게 설명하세요.
+
+## 반드시 지킬 것
+
+1. **차를 움직이는 명령은 직접 실행하지 않습니다.** `orda.sh drive`, `orda.sh key`, `/motor` 토픽 발행은 사용자가 직접 합니다. Claude는 `install`, `check`, `preview`까지만 실행합니다.
+2. 기존 `~/hanyang_finals` 폴더를 지우지 않습니다. `install`이 `~/hanyang_finals_backup_날짜`로 이름을 바꿔 보관합니다.
+3. 네트워크 설정(유선 IP, Wi-Fi, 핫스팟)을 바꾸지 않습니다. 원격 접속이 끊길 수 있습니다.
+4. 주행 코드의 동작을 바꾸거나 GitHub에 push하지 않습니다. 오류가 나면 원인과 오류 원문을 사용자에게 보여 주고 물어봅니다.
+5. `sudo`가 필요하면 이유를 설명하고 사용자가 직접 실행하게 합니다.
+6. 계속 실행되는 명령은 아래처럼 `timeout -s INT`를 붙여 스스로 끝나게 합니다.
+
+## 1단계. 상태 확인
+
+```bash
+lsb_release -ds; uname -m; ls /opt/ros
+ls -d ~/hanyang_finals ~/ros2_ws ~/ORDA_main 2>/dev/null
+ls -l /dev/video* /dev/ttyUSB* /dev/arduino
+groups
+df -h ~ | tail -1
+pgrep -af "track_drive|motor_serial|sllidar|hanyang_finals"
+```
+
+- 정상: ROS `humble`, `~/ros2_ws`(라이다 드라이버) 있음, `/dev/video0`, `/dev/ttyUSB0`, `/dev/arduino` 있음, `groups`에 `dialout` 있음.
+- 이미 실행 중인 주행·센서 프로그램이 있으면 임의로 끄지 말고 사용자에게 알립니다.
+- 장치가 없으면 케이블을 확인해 달라고 합니다. 번호만 다르면(예: `/dev/video2`) 뒤의 명령 앞에 `CAMERA=/dev/video2`처럼 붙입니다 (`LIDAR=`, `MOTOR=`도 같음).
+
+## 2단계. 코드 받기
+
+이 문서를 `~/ORDA_main` 안에서 읽고 있다면 이미 받은 것이므로 `git -C ~/ORDA_main pull`만 합니다.
+
+```bash
+git clone -b lane-driving https://github.com/jjongta03/ORDA_main.git ~/ORDA_main
+```
+
+인터넷이 안 되면 사용자에게 다음을 요청합니다: 노트북에서
+<https://github.com/jjongta03/ORDA_main/archive/refs/heads/lane-driving.zip> 을 받아 USB로 옮기기.
+압축을 풀면 나오는 `ORDA_main-lane-driving` 폴더를 `~/ORDA_main`으로 옮기면 이후는 같습니다.
+
+## 3단계. 설치
+
+```bash
+bash ~/ORDA_main/hanyang_finals/orda.sh install
+```
+
+`설치 완료`가 나오고 아래 명령에 `drive`, `motor_serial`, `start_key`가 보이면 성공입니다.
+
+```bash
+source /opt/ros/humble/setup.bash; source ~/hanyang_finals/install/setup.bash; ros2 pkg executables hanyang_finals
+```
+
+백업된 폴더의 `driving.py`에 팀이 직접 작성한 내용이 있었는지 확인해(`compute_command`가 `'todo'`만 반환하면 원본) 사용자에게 알려 줍니다.
+
+## 4단계. 센서 확인 (차는 움직이지 않음)
+
+```bash
+timeout -s INT 20 bash ~/hanyang_finals/orda.sh check
+```
+
+장치 3개가 모두 `정상`이고 `Could not open`, `Arduino serial error`, `LiDAR failed`가 없으면 됩니다.
+`no reply was received`는 이 차에서 정상입니다. 화면 창이 안 뜨는 오류는 원격 화면 문제이므로 다음 단계로 진행해도 됩니다.
+
+## 5단계. 판단 확인과 젯슨 속도 측정 (모터로 아무것도 보내지 않음)
+
+차를 **카메라에 차선이 보이게 차로 위에** 놓아 달라고 사용자에게 먼저 요청합니다.
+
+```bash
+timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 2>&1; grep -E "ready|lane|waiting|error" /tmp/orda_preview.log | sort | uniq -c | sort -rn | head -20
+```
+
+출력 예: `preview ready (steer would be 89, 9 ms) | steer=90 speed=90`
+
+| 나온 값 | 뜻과 할 일 |
+|---|---|
+| `steer would be` 90 근처 | 직선 차로에서 정상. 사용자가 차를 밀어 왼쪽 코너를 보게 했을 때 90보다 작아져야 함 |
+| `ms`가 25 이하 | 젯슨 속도 충분 |
+| `ms`가 25~50 | 달릴 수는 있으나 사용자에게 알림. `nvpmodel -q`로 전원 모드를 확인해 함께 보고 |
+| `ms`가 50 이상 | 카메라(20 Hz)를 따라가지 못함. **주행하지 말고** 사용자에게 알림 |
+| `lane_lost`가 계속 | 카메라에 차선이 안 보이거나 카메라 각도가 바뀜. 카메라 화면을 확인 |
+| `waiting_camera`, `waiting_lidar`가 계속 | 해당 센서 입력 없음. 로그에서 오류 확인 |
+
+시작 직후 몇 줄의 `waiting_*`는 정상입니다.
+
+## 6단계. 사용자에게 보고
+
+아래를 짧게 정리해 알려 주고 멈춥니다.
+
+- 설치 성공 여부와 백업 폴더 이름
+- 장치 3개의 상태
+- `steer would be` 값의 범위와 `ms` 최댓값
+- 해결하지 못한 오류의 원문
+
+그다음 사용자가 직접 할 일을 안내합니다.
+
+1. 차를 받침판에 올려 **바퀴를 띄웁니다.**
+2. 터미널 1: `bash ~/hanyang_finals/orda.sh drive`
+3. 터미널 2: `bash ~/hanyang_finals/orda.sh key` → 엔터로 출발, 스페이스바로 정지
+4. 정지가 잘 되는지 확인한 뒤 트랙 직선에 내려놓고 달립니다. 한 명이 옆에서 차를 잡을 준비를 합니다.
+5. 녹화(터미널 3): `bash ~/hanyang_finals/orda.sh record`
+
+빨간불, 라바콘, 방해차량에는 **아직 스스로 멈추지 않습니다.** 속도(`drive_speed`)는 99로 둡니다.
+
+## 주행 후: 조정한 값 저장
+
+`key` 창의 `+ - [ ]`로 바꾼 값은 프로그램을 끄면 사라집니다. 사용자가 "지금 값으로 저장해 줘"라고 하면:
+
+1. 사용자에게 `drive` 터미널에 마지막으로 나온 `steer_per_deg`와 `steer_center` 값을 묻습니다.
+   또는 로그에서 찾습니다: `grep -rhoE "\[[0-9.]+\] \[track_drive\]: 조향 조정.*" ~/.ros/log | sort | tail -1`
+2. `~/hanyang_finals/config/drive.yaml`에서 그 두 줄의 숫자만 바꿉니다. 소수점은 유지합니다(`90.0`을 `90`으로 쓰면 오류).
+3. 바꾼 내용을 보여 주고, `drive`를 다시 시작하면 적용된다고 알려 줍니다. 다시 빌드할 필요는 없습니다.
+
+나중에 `install`을 다시 하면 이 값이 원래대로 돌아가므로, 새로 생긴 백업 폴더의 `drive.yaml`에서 두 값을 옮겨 적습니다.
