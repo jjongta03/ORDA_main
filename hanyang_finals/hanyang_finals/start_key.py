@@ -14,6 +14,8 @@ STOP_KEYS = (' ', 'q', 'Q')
 TUNE_KEYS = {
     '+': ('stronger', '코너에서 더 꺾음'), '=': ('stronger', '코너에서 더 꺾음'),
     '-': ('weaker', '코너에서 덜 꺾음'),
+    '<': ('outer', '안쪽 선에서 멀어짐'), ',': ('outer', '안쪽 선에서 멀어짐'),
+    '>': ('inner', '안쪽 선으로 붙음'), '.': ('inner', '안쪽 선으로 붙음'),
     '[': ('left', '직진을 왼쪽으로'), ']': ('right', '직진을 오른쪽으로'),
 }
 
@@ -27,7 +29,7 @@ def main(args=None):
     publisher = node.create_publisher(Bool, '/hanyang_finals/start', 1)
     tuner = node.create_publisher(String, '/hanyang_finals/tune', 10)
     settings = termios.tcgetattr(sys.stdin)
-    print('스페이스바·q: 정지 / + -: 코너에서 더·덜 꺾기 / [ ]: 직진을 왼쪽·오른쪽으로 / 그 밖의 키: 출발\n'
+    print('스페이스바·q: 정지 / + -: 코너에서 더·덜 꺾기 / [ ]: 직진을 왼쪽·오른쪽으로 / < >: 안쪽 선에서 멀리·가까이 / 그 밖의 키: 출발\n'
           'Ctrl+C: 이 창 닫기 (차는 멈추지 않음)', flush=True)
     try:
         tty.setcbreak(sys.stdin.fileno())

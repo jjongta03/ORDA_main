@@ -146,10 +146,28 @@ class LaneTracker:
         return found
 
 
-def pursuit_angle(lane, lookahead, wheelbase, camera_to_rear_axle):
-    """중앙선 위 목표점으로 가기 위한 앞바퀴 각도(도, 왼쪽 +)."""
+def offset_point(distance, lane, left):
+    """중앙선을 따라 distance만큼 간 곳에서 왼쪽으로 left(m)만큼 떨어진 점."""
+    x, y = center_point(distance, lane)
+    heading = lane[1] + lane[2] * distance
+    return x - np.sin(heading) * left, y + np.cos(heading) * left
+
+
+def cone_beside_lane(image, lane):
+    """앞쪽 안쪽(왼쪽) 선 바로 옆에 초록 라바콘이 있으면 True."""
+    along = np.arange(0.30, 1.75, 0.03)[:, None] - X_REF
+    x, y = offset_point(along, lane, LANE_WIDTH / 2 + np.linspace(0.02, 0.20, 7))
+    u, v = ground_to_pixel(np.maximum(x, 0.28), y)
+    colors = cv2.remap(image, u.astype(np.float32), v.astype(np.float32), cv2.INTER_NEAREST, borderValue=0)
+    hue, sat, val = cv2.split(cv2.cvtColor(colors, cv2.COLOR_BGR2HSV))
+    green = (hue > 35) & (hue < 85) & (sat > 120) & (val > 90) & (x > 0.28)
+    return bool((green.mean(axis=1) > 0.25).any())
+
+
+def pursuit_angle(lane, lookahead, wheelbase, camera_to_rear_axle, left=0.0):
+    """중앙선(또는 중앙선에서 왼쪽으로 left m) 위 목표점으로 가기 위한 앞바퀴 각도(도, 왼쪽 +)."""
     steps = np.linspace(-X_REF, 1.4 - X_REF, 141)
-    x, y = center_point(steps, lane)
+    x, y = offset_point(steps, lane, left)
     x = x + camera_to_rear_axle
     reach = np.hypot(x, y)
     i = int(np.argmin(np.abs(reach - lookahead)))

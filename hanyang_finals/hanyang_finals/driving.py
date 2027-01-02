@@ -23,7 +23,7 @@ from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
 from std_msgs.msg import Bool, Int16MultiArray, String
 
-from hanyang_finals.lane import LaneTracker, pursuit_angle
+from hanyang_finals.lane import LaneTracker, cone_beside_lane, pursuit_angle
 from hanyang_finals.motor import MOTOR_PERIOD_S, NEUTRAL, spin_node
 from hanyang_finals.signal_stop import RedStop
 
@@ -36,6 +36,8 @@ TUNING = {
     'weaker': ('steer_per_deg', -0.1, 1.2, 3.5),
     'left': ('steer_center', -1.0, 80.0, 100.0),
     'right': ('steer_center', 1.0, 80.0, 100.0),
+    'inner': ('inner_line_m', 0.03, 0.0, 0.18),
+    'outer': ('inner_line_m', -0.03, 0.0, 0.18),
 }
 
 
@@ -55,6 +57,8 @@ class TrackDrive(Node):
             'steer_per_deg': 2.2,       # 클수록 코너에서 많이 꺾음 (start_key의 + - 키로 조정)
             'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
             'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
+            'inner_line_m': 0.0,        # 1랩에서 차로 중앙보다 안쪽 선으로 붙는 거리 (0: 중앙, 0.18: 선 위)
+            'cone_hold_s': 4.0,         # 라바콘이 화면에서 사라진 뒤 차로 중앙을 유지하는 시간
             'red_stop': True,           # 빨간불이면 체커보드 앞에서 정지, 초록불에 출발
             'stop_gap_m': 0.11,         # 정지했을 때 카메라와 체커보드 사이 거리 (크게 하면 더 일찍 섬)
             'stop_delay_s': 0.1,        # 영상 지연과 차가 서는 데 걸리는 시간
@@ -69,6 +73,9 @@ class TrackDrive(Node):
         self.lane_image = None      # 차선 인식에 마지막으로 쓴 영상
         self.lane_at = -math.inf    # 차선을 마지막으로 찾은 시각
         self.signal = RedStop(self.config['stop_gap_m'], self.config['stop_delay_s'])
+        self.first_lap = True       # 빨간불 정지 후 다시 출발하면 False
+        self.inner = 0.0            # 지금 목표로 하는 안쪽 이동 거리 (m)
+        self.cone_at = self.inner_at = -math.inf
         self.lane_ms = 0.0          # 영상 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
 
@@ -105,6 +112,7 @@ class TrackDrive(Node):
             if self.started:            # 출발 위치에서 차선을 새로 찾은 뒤 움직임
                 self.lane.reset()
                 self.signal.reset()
+                self.first_lap, self.inner = True, 0.0
                 self.lane_image, self.lane_at = None, -math.inf
             self.get_logger().info('출발' if self.started else '정지')
 
@@ -113,7 +121,8 @@ class TrackDrive(Node):
             name, step, low, high = TUNING[message.data]
             self.config[name] = round(min(max(self.config[name] + step, low), high), 2)
             self.get_logger().info(f'조향 조정: steer_per_deg: {self.config["steer_per_deg"]}, '
-                                   f'steer_center: {self.config["steer_center"]} (유지하려면 drive.yaml에 적기)')
+                                   f'steer_center: {self.config["steer_center"]}, '
+                                   f'inner_line_m: {self.config["inner_line_m"]} (유지하려면 drive.yaml에 적기)')
 
     def scan_points(self, scan):
         """유효한 라이다 점을 차량 좌표(m)로: x 앞(+), y 왼쪽(+)."""
@@ -124,6 +133,17 @@ class TrackDrive(Node):
         return distances[valid] * np.cos(bearings[valid]), distances[valid] * np.sin(bearings[valid])
 
     # ------------------------------------------------------------------ 주행 판단
+    def inner_offset(self, now):
+        """1랩에서 안쪽 선 쪽으로 붙을 거리(m). 라바콘 옆과 체커보드 앞에서는 차로 중앙(0)으로 돌아옴."""
+        target = self.config['inner_line_m']
+        if (not self.started or not self.first_lap or now - self.cone_at < self.config['cone_hold_s']
+                or self.signal.remaining is not None):
+            target = 0.0
+        step = min(now - self.inner_at, 0.1)
+        self.inner_at = now
+        self.inner += float(np.clip(target - self.inner, -0.25 * step, 0.12 * step))  # 돌아올 때는 더 빠르게
+        return self.inner
+
     def compute_command(self, image, scan):
         """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지. 반환: (steer, speed, state)
 
@@ -137,17 +157,23 @@ class TrackDrive(Node):
             if self.lane.update(image):
                 self.lane_at = now
             self.signal.look(image, self.lane.lane, now)
+            if self.config['inner_line_m'] > 0 and cone_beside_lane(image, self.lane.lane):
+                self.cone_at = now
             self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
 
         angle = pursuit_angle(self.lane.lane, self.config['lookahead_m'],
-                              self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'])
+                              self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'],
+                              self.inner_offset(now))
         steer = self.config['steer_center'] - self.config['steer_per_deg'] * angle
         light = self.signal.light if now - self.signal.light_at < 1.5 else '-'
         info = f'light={light}'
         if self.signal.remaining is not None:
             info += f' checker={self.signal.remaining:.2f}m'
+        if self.inner > 0.005:
+            info += f' inner={self.inner:.2f}m'
         info += f' {self.lane_ms:.0f} ms'
         if self.started and self.config['red_stop'] and self.signal.should_stop(now):
+            self.first_lap = False
             return NEUTRAL[0], NEUTRAL[1], f'red_stop {info}'
         lost_for = now - self.lane_at
         if lost_for > self.config['lane_lost_stop_s']:

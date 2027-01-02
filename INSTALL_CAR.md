@@ -132,11 +132,11 @@ git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
 
 ## 주행 후: 조정한 값 저장
 
-`key` 창의 `+ - [ ]`로 바꾼 값은 프로그램을 끄면 사라집니다. 사용자가 "지금 값으로 저장해 줘"라고 하면:
+`key` 창의 `+ - [ ] < >`로 바꾼 값은 프로그램을 끄면 사라집니다. 사용자가 "지금 값으로 저장해 줘"라고 하면:
 
-1. 사용자에게 `drive` 터미널에 마지막으로 나온 `steer_per_deg`와 `steer_center` 값을 묻습니다.
+1. 사용자에게 `drive` 터미널에 마지막으로 나온 `steer_per_deg`, `steer_center`, `inner_line_m` 값을 묻습니다.
    또는 로그에서 찾습니다: `grep -rhoE "\[[0-9.]+\] \[track_drive\]: 조향 조정.*" ~/.ros/log | sort | tail -1`
-2. `~/hanyang_finals/config/drive.yaml`에서 그 두 줄의 숫자만 바꿉니다. 소수점은 유지합니다(`90.0`을 `90`으로 쓰면 오류).
+2. `~/hanyang_finals/config/drive.yaml`에서 그 줄들의 숫자만 바꿉니다. 소수점은 유지합니다(`90.0`을 `90`으로 쓰면 오류).
 3. 바꾼 내용을 보여 주고, `drive`를 다시 시작하면 적용된다고 알려 줍니다. 다시 빌드할 필요는 없습니다.
 
 나중에 `install`을 다시 해도 이 값은 유지됩니다.
