@@ -5,6 +5,7 @@ CAR="$HOME/hanyang_finals"
 CAMERA="${CAMERA:-/dev/video0}"
 LIDAR="${LIDAR:-/dev/ttyUSB0}"
 MOTOR="${MOTOR:-/dev/arduino}"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1  # 계산 스레드가 CPU를 다 차지해 차선 인식이 느려지는 것을 막음
 
 # 차에서 맞춰 저장한 drive.yaml 값을 새 drive.yaml로 옮김. 새로 생긴 항목은 새 기본값을 씀
 keep_settings() {
