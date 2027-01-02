@@ -17,6 +17,10 @@ track_drive:
     cone_lidar: true        # Also look for cones beside the inner line with the LiDAR.
     cone_clear_s: 1.0       # Extra time near the lane centre after the LiDAR shows the cone is passed.
     lidar_to_camera_m: 0.08 # Camera position ahead of the LiDAR.
+    cone_road: true         # Lap 2: when the lane past the checkerboard is blocked, drive the cone road with the LiDAR.
+    cone_speed: 99          # Forward speed on the cone road.
+    cone_side_m: 0.07       # Keep this far right of the lane centre at the checkerboard, to have room for the turn.
+    max_wheel_deg: 25.0     # Front wheel angle at full steering (see wheel= in the status after a cone road run).
     red_stop: true          # Stop before the checkerboard on a red light, go again on green.
     stop_gap_m: 0.11        # Camera to checkerboard distance when stopped. Raise it to stop earlier.
     stop_delay_s: 0.1       # Image delay plus the time the car needs to stop.

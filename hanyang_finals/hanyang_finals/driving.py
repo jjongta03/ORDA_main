@@ -1,7 +1,7 @@
 """참가자 주행 노드.
 
 카메라와 라이다를 받아 30 Hz로 [steer, speed]를 /motor에 보냅니다.
-차선 인식은 lane.py, 빨간불 정지는 signal_stop.py, 주행 판단은 compute_command()에 있습니다.
+차선 인식은 lane.py, 빨간불 정지는 signal_stop.py, 라바콘 길은 cone_road.py, 주행 판단은 compute_command()에 있습니다.
 
 명령 값
   steer: 45 왼쪽 끝, 90 직진, 135 오른쪽 끝
@@ -24,8 +24,9 @@ from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
 from std_msgs.msg import Bool, Int16MultiArray, String
 
-from hanyang_finals.lane import LaneTracker, cone_beside_lane, object_beside_lane, pursuit_angle
-from hanyang_finals.motor import MOTOR_PERIOD_S, NEUTRAL, spin_node
+from hanyang_finals.cone_road import ConeRoad, find_cones
+from hanyang_finals.lane import LaneTracker, cone_beside_lane, object_beside_lane, pursuit_angle, straight_lane
+from hanyang_finals.motor import MAX_STEER_STEP, MOTOR_PERIOD_S, NEUTRAL, spin_node
 from hanyang_finals.signal_stop import RedStop
 
 
@@ -65,6 +66,10 @@ class TrackDrive(Node):
             'cone_lidar': True,         # 라이다로도 안쪽 선 옆 라바콘을 확인
             'cone_clear_s': 1.0,        # 라이다로 라바콘을 지나친 것을 확인한 뒤 기다리는 시간
             'lidar_to_camera_m': 0.08,  # 라이다에서 카메라까지 앞쪽 거리
+            'cone_road': True,          # 체커보드를 지나 앞 차로가 막혀 있으면 라이다로 라바콘 길을 주행
+            'cone_side_m': 0.07,        # 체커보드에 다가갈 때 차로 중앙에서 오른쪽으로 비키는 거리 (라바콘 길로 꺾을 자리)
+            'cone_speed': 99,           # 라바콘 길에서의 전진 속도
+            'max_wheel_deg': 25.0,      # 조향을 끝까지(45) 꺾었을 때의 앞바퀴 각도 (라바콘 길에서 씀)
             'red_stop': True,           # 빨간불이면 체커보드 앞에서 정지, 초록불에 출발
             'stop_gap_m': 0.11,         # 정지했을 때 카메라와 체커보드 사이 거리 (크게 하면 더 일찍 섬)
             'stop_delay_s': 0.1,        # 영상 지연과 차가 서는 데 걸리는 시간
@@ -87,6 +92,19 @@ class TrackDrive(Node):
         self.cone_camera_at = self.cone_lidar_at = -math.inf    # 안쪽 선 옆 라바콘을 마지막으로 본 시각
         self.cone_scan = None       # 라바콘 확인에 마지막으로 쓴 스캔
         self.cone_hits = deque(maxlen=4)
+        self.road = ConeRoad(self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'],
+                             self.config['camera_to_rear_axle_m'] - self.config['lidar_to_camera_m'],
+                             self.config['max_wheel_deg'])
+        self.straight = deque(maxlen=15)    # 체커보드 앞에서 본 차로의 (offset, heading)
+        self.road_scan = None       # 라바콘 길에서 마지막으로 쓴 스캔
+        self.straight_now = (0.0, 0.0)
+        self.ready_wheel = 0.0      # 빨간불에 서 있는 동안의 앞바퀴 각도
+        self.road_at = None
+        self.road_exit_at = None    # 라바콘 길을 나와 차로를 찾기 시작한 시각
+        self.road_hits = 0          # 범퍼 바로 앞에 물체가 연속으로 보인 횟수
+        # 앞바퀴 각도 예상값 (rad, 왼쪽 +). 보낸 명령은 stop_delay_s 뒤에 바퀴에 나타난다고 봄
+        delay = max(round(self.config['stop_delay_s'] / MOTOR_PERIOD_S), 0)
+        self.wheels = deque([0.0] * (delay + 1), maxlen=delay + 1)
         self.lane_ms = 0.0          # 영상 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
 
@@ -120,6 +138,8 @@ class TrackDrive(Node):
     def on_start(self, message):
         if message.data != self.started:
             self.started = message.data
+            self.road.reset()           # 정지하면 라바콘 길 주행도 끝냄
+            self.road_exit_at = None
             if self.started:            # 출발 위치에서 차선을 새로 찾은 뒤 움직임
                 self.lane.reset()
                 self.signal.reset()
@@ -154,23 +174,100 @@ class TrackDrive(Node):
         return not passed and now - self.cone_camera_at < self.config['cone_hold_s']
 
     def inner_offset(self, now):
-        """1랩에서 안쪽 선 쪽으로 붙을 거리(m). 라바콘 옆과 체커보드 앞에서는 차로 중앙(0)으로 돌아옴."""
+        """1랩에서 안쪽 선 쪽으로 붙을 거리(m). 라바콘 옆에서는 차로 중앙(0)으로, 체커보드 앞에서는 조금 오른쪽(-)으로."""
         target = self.config['inner_line_m']
         if (not self.started or not self.first_lap or self.cone_near(now)
                 or self.signal.remaining is not None):
             target = 0.0
+        if self.started and self.config['cone_road'] and self.signal.remaining is not None:
+            target = -self.config['cone_side_m']
         step = min(now - self.inner_at, 0.1)
         self.inner_at = now
         self.inner += float(np.clip(target - self.inner, -0.25 * step, 0.12 * step))  # 돌아올 때는 더 빠르게
         return self.inner
 
+    def wheel_command(self, angle):
+        """앞바퀴 각도(rad, 왼쪽 +)를 조향 명령으로."""
+        return self.config['steer_center'] - 45 / self.config['max_wheel_deg'] * math.degrees(angle)
+
+    def follow_cones(self, image, scan, now):
+        """라바콘 지도와 차 위치를 갱신. 라바콘 길을 달리는 중이면 (steer, speed, state), 아니면 None."""
+        road = self.road
+        elapsed = 0.0 if self.road_at is None else min(now - self.road_at, 0.3)
+        self.road_at = now
+        new_scan = scan is not self.road_scan
+        if new_scan:
+            self.road_scan = scan
+            x, y = self.scan_points(scan)
+            cones = find_cones(x, y)
+        remaining = self.signal.remaining
+        if not road.active and remaining is not None and remaining < 0.35:     # 체커보드 앞: 위치의 기준
+            if new_scan:
+                offset, heading = np.median(self.straight, axis=0) if self.signal.stopped and self.straight else self.straight_now
+                road.begin(cones, offset, heading, remaining, 0.0 if self.signal.stopped else self.signal.speed)
+                self.ready_wheel = 0.0
+                if self.signal.stopped and road.ahead_count >= 3:       # 서 있는 동안 바퀴를 미리 돌려 둠
+                    road.enter()
+                    road.active = False
+                    self.ready_wheel = road.wheel_angle()
+            return None
+        self.straight.clear()
+        if not road.tracking:
+            return None
+        road.move(list(self.wheels), elapsed, MOTOR_PERIOD_S)
+        if new_scan:
+            begin = time.perf_counter()
+            road.locate(cones, self.wheels[0], now, max(float(scan.scan_time), 0.0) or 0.137)
+            road.move(list(self.wheels), 0.0, MOTOR_PERIOD_S)
+            if road.active:
+                road.plan()
+                self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
+                front = (x > 0.05) & (x < 0.15) & (np.abs(y) < 0.07)
+                self.road_hits = self.road_hits + 1 if front.any() else 0
+        if not road.active:
+            if road.ahead_count >= 3 and self.started and not self.signal.stopped:
+                road.enter()
+                self.first_lap = False
+            else:
+                if road.pose[0] > 2.7:      # 막힌 곳 없이 첫 코너까지 감
+                    road.reset()
+                return None
+        if image is not self.lane_image:
+            self.lane_image = image
+            expected = road.expected_lane()
+            if expected is None:
+                self.sure_frames = 0
+            else:
+                if self.road_exit_at is None:
+                    self.road_exit_at = now
+                self.lane.lane, self.lane.first, self.lane.lost_frames = expected, False, 4     # 4: 조금 넓게 찾음
+                sure = self.lane.update(image) and self.lane.confidence > self.config['start_confidence']
+                near = np.abs(self.lane.lane - expected)[:2] < (0.25, 0.45)
+                self.sure_frames = self.sure_frames + 1 if sure and near.all() else 0
+                if self.sure_frames >= START_FRAMES:
+                    self.lane_at = now
+                    self.road_exit_at = None
+                    road.reset()
+                    return None
+        steer = self.wheel_command(road.wheel_angle())
+        info = f'cones={int((road.counts >= 3).sum())} gap={road.clearance * 100:.0f}cm wheel={self.config["max_wheel_deg"] * road.turn_gain:.0f} {self.lane_ms:.0f} ms'
+        if self.road_hits >= 2:
+            return steer, NEUTRAL[1], f'cone_blocked {info}'
+        if self.road_exit_at is not None and now - self.road_exit_at > 6.0:
+            return NEUTRAL[0], NEUTRAL[1], f'lane_lost {info}'
+        return steer, self.config['cone_speed'], f'cone_road {info}'
+
     def compute_command(self, image, scan):
-        """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지. 반환: (steer, speed, state)
+        """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지, 차로가 막혔으면 라바콘 길로. 반환: (steer, speed, state)
 
         image: 최신 카메라 영상 (numpy, BGR, 640x480)
         scan:  최신 sensor_msgs/LaserScan (안쪽 선 옆 라바콘 확인에 씀)
         """
         now = time.monotonic()
+        if self.config['cone_road']:
+            command = self.follow_cones(image, scan, now)
+            if command:
+                return command
         if image is not self.lane_image:    # 제어(30 Hz)가 카메라(20 Hz)보다 빨라 새 영상만 처리
             self.lane_image = image
             begin = time.perf_counter()
@@ -182,6 +279,10 @@ class TrackDrive(Node):
             if self.lane.first:             # 오래 놓쳐 처음부터 다시 찾는 중
                 self.lane_checked = False
             self.signal.look(image, self.lane.lane, now)
+            if self.signal.remaining is not None and self.config['cone_road']:
+                self.straight_now = straight_lane(self.lane)
+                if self.signal.stopped:
+                    self.straight.append(self.straight_now)
             if cone_beside_lane(image, self.lane.lane):
                 self.cone_camera_at = now
             self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
@@ -204,12 +305,14 @@ class TrackDrive(Node):
         seen = [name for name, at in (('camera', self.cone_camera_at), ('lidar', self.cone_lidar_at)) if now - at < 0.3]
         if seen:
             info += f' cone={"+".join(seen)}'
-        if self.inner > 0.005:
+        if self.signal.remaining is not None and self.road.ahead_count >= 3:
+            info += f' ahead=cone cones={int((self.road.counts >= 3).sum())}'
+        if abs(self.inner) > 0.005:
             info += f' inner={self.inner:.2f}m'
         info += f' {self.lane_ms:.0f} ms'
         if self.started and self.config['red_stop'] and self.signal.should_stop(now):
             self.first_lap = False
-            return NEUTRAL[0], NEUTRAL[1], f'red_stop {info}'
+            return self.wheel_command(self.ready_wheel), NEUTRAL[1], f'red_stop {info}'
         lost_for = now - self.lane_at
         if lost_for > self.config['lane_lost_stop_s']:
             return NEUTRAL[0], NEUTRAL[1], 'lane_lost'
@@ -232,11 +335,17 @@ class TrackDrive(Node):
         else:
             try:
                 steer, speed, state = self.compute_command(self.image, self.scan)
+                if not self.started:        # 어떤 판단이든 출발 전이거나 정지 키를 눌렀으면 서 있음
+                    speed = NEUTRAL[1]
                 steer = int(np.clip(round(steer), *STEER_RANGE))
                 speed = int(np.clip(round(speed), *SPEED_RANGE))
             except Exception as exc:  # 알고리즘 오류가 나도 차량은 멈추도록
                 self.get_logger().error(f'compute_command failed: {exc!r}', throttle_duration_sec=1.0)
                 steer, speed, state = *NEUTRAL, 'error'
+        # 바퀴는 한 번에 MAX_STEER_STEP까지만 움직임
+        goal = math.radians((self.config['steer_center'] - steer) * self.config['max_wheel_deg'] / 45)
+        step = math.radians(MAX_STEER_STEP * self.config['max_wheel_deg'] / 45)
+        self.wheels.append(self.wheels[-1] + float(np.clip(goal - self.wheels[-1], -step, step)))
         if self.motor_pub:
             self.motor_pub.publish(Int16MultiArray(data=[steer, speed]))
         prefix = '' if self.motor_pub else 'preview '

@@ -134,6 +134,26 @@ ros2 run hanyang_finals lidar_view
 - 초록불인데 출발하지 않으면 스페이스바를 누른 뒤 엔터를 누릅니다.
 - 끄려면 `red_stop: false`
 
+## 라바콘 길 (라이다)
+
+체커보드를 지난 뒤 **앞 차로가 라바콘으로 막혀 있으면** 초록 라바콘 사이 길로 들어갑니다(`cone_road`). 막혀 있지 않으면 계속 차로로 달립니다. 색은 보지 않고 라이다로만 판단합니다.
+
+1. 체커보드 앞에서 차로와 체커보드로 차의 위치를 정하고, 라이다로 라바콘 지도를 만듭니다.
+2. 달리면서 라바콘 위치로 차의 위치와 속도를 계산하고, 차 크기로 지나갈 수 있는 길을 스캔마다 다시 정합니다.
+3. 길을 나와 카메라로 차선을 확인하면 차선 주행으로 돌아갑니다.
+
+라바콘 배치는 외우지 않으므로 바뀌어도 됩니다. 길로 꺾을 자리를 만들려고 체커보드 앞에서는 오른쪽으로 7 cm 비켜 섭니다(`cone_side_m`).
+
+| 상태 | 뜻 |
+|---|---|
+| `ready ... ahead=cone cones=12` | 체커보드 앞에서 막힌 차로를 확인함. `cones`는 찾은 라바콘 수 |
+| `cone_road cones=15 gap=3cm wheel=25` | 라바콘 길 주행 중. `gap`은 받침까지 계산상 가장 좁은 여유, `wheel`은 추정한 최대 바퀴 각도 |
+| `cone_blocked` | 범퍼 바로 앞이 막혀 정지. 비키면 다시 감 |
+
+- 라바콘 길을 끝까지 달린 뒤 `wheel` 값이 `max_wheel_deg`와 2 이상 다르면 그 값으로 고칩니다(소수점 포함, 예: `23.0`).
+- 안쪽 라바콘에 닿으면 `cone_side_m`을 0.02씩 키우고, 바깥 선을 많이 넘으면 줄입니다.
+- 끄려면 `cone_road: false`
+
 ## 녹화로 차선 인식 시험 (PC, ROS 없이 가능)
 
 ```bash
@@ -150,6 +170,7 @@ python tools/replay_lane.py bags/<녹화폴더> 결과.mp4
 | `/home/huins/hanyang_finals/hanyang_finals/driving.py` | `compute_command(image, scan)`: 주행 판단 |
 | `/home/huins/hanyang_finals/hanyang_finals/lane.py` | 차선 인식, 조향 각도 계산, 카메라 보정값 |
 | `/home/huins/hanyang_finals/hanyang_finals/signal_stop.py` | 신호등 색, 체커보드 거리, 빨간불 정지 판단 |
+| `/home/huins/hanyang_finals/hanyang_finals/cone_road.py` | 라이다로 라바콘 찾기, 차 위치 계산, 라바콘 길 경로 |
 | `/home/huins/hanyang_finals/config/drive.yaml` | 주행 파라미터 |
 
 `compute_command(image, scan)`:

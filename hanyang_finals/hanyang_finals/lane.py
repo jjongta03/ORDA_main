@@ -146,6 +146,23 @@ class LaneTracker:
         return found
 
 
+def straight_lane(tracker):
+    """직선 구간에서 차로를 곧은 선으로 맞춤 (굽은 정도까지 구하는 것보다 방향이 정확함). 반환: (offset, heading)"""
+    offset, heading = tracker.lane[0], tracker.lane[1]
+    x, y = tracker.points[:, 0] - X_REF, tracker.points[:, 1]
+    for reach in (0.08, 0.05, 0.04):
+        side = y - offset - math.tan(heading) * x
+        line = np.where(side > 0, 1, -1) * LANE_WIDTH / 2 / math.cos(heading)
+        use = np.abs(side - line) < reach
+        if use.sum() < 20 or np.ptp(x[use]) < 0.3:
+            break
+        root = np.sqrt(tracker.weights[use])
+        a = np.column_stack((np.ones(use.sum()), x[use])) * root[:, None]
+        offset, slope = np.linalg.lstsq(a, (y - line)[use] * root, rcond=None)[0]
+        heading = math.atan(slope)
+    return float(offset), float(heading)
+
+
 def offset_point(distance, lane, left):
     """중앙선을 따라 distance만큼 간 곳에서 왼쪽으로 left(m)만큼 떨어진 점."""
     x, y = center_point(distance, lane)
