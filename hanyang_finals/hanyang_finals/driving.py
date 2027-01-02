@@ -1,7 +1,7 @@
 """참가자 주행 노드.
 
 카메라와 라이다를 받아 30 Hz로 [steer, speed]를 /motor에 보냅니다.
-차선 인식은 lane.py, 주행 판단은 compute_command()에 있습니다.
+차선 인식은 lane.py, 빨간불 정지는 signal_stop.py, 주행 판단은 compute_command()에 있습니다.
 
 명령 값
   steer: 45 왼쪽 끝, 90 직진, 135 오른쪽 끝
@@ -25,6 +25,7 @@ from std_msgs.msg import Bool, Int16MultiArray, String
 
 from hanyang_finals.lane import LaneTracker, pursuit_angle
 from hanyang_finals.motor import MOTOR_PERIOD_S, NEUTRAL, spin_node
+from hanyang_finals.signal_stop import RedStop
 
 
 STEER_RANGE = (45, 135)
@@ -54,6 +55,9 @@ class TrackDrive(Node):
             'steer_per_deg': 2.2,       # 클수록 코너에서 많이 꺾음 (start_key의 + - 키로 조정)
             'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
             'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
+            'red_stop': True,           # 빨간불이면 체커보드 앞에서 정지, 초록불에 출발
+            'stop_gap_m': 0.11,         # 정지했을 때 카메라와 체커보드 사이 거리 (크게 하면 더 일찍 섬)
+            'stop_delay_s': 0.1,        # 영상 지연과 차가 서는 데 걸리는 시간
         }
         self.config = {name: self.declare_parameter(name, value).value for name, value in defaults.items()}
 
@@ -64,7 +68,8 @@ class TrackDrive(Node):
         self.lane = LaneTracker()
         self.lane_image = None      # 차선 인식에 마지막으로 쓴 영상
         self.lane_at = -math.inf    # 차선을 마지막으로 찾은 시각
-        self.lane_ms = 0.0          # 차선 인식 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
+        self.signal = RedStop(self.config['stop_gap_m'], self.config['stop_delay_s'])
+        self.lane_ms = 0.0          # 영상 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
 
         self.motor_pub = None
@@ -99,6 +104,7 @@ class TrackDrive(Node):
             self.started = message.data
             if self.started:            # 출발 위치에서 차선을 새로 찾은 뒤 움직임
                 self.lane.reset()
+                self.signal.reset()
                 self.lane_image, self.lane_at = None, -math.inf
             self.get_logger().info('출발' if self.started else '정지')
 
@@ -119,7 +125,7 @@ class TrackDrive(Node):
 
     # ------------------------------------------------------------------ 주행 판단
     def compute_command(self, image, scan):
-        """차로 중앙을 따라 주행. 반환: (steer, speed, state)
+        """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지. 반환: (steer, speed, state)
 
         image: 최신 카메라 영상 (numpy, BGR, 640x480)
         scan:  최신 sensor_msgs/LaserScan (차선 주행에서는 아직 쓰지 않음)
@@ -130,18 +136,26 @@ class TrackDrive(Node):
             begin = time.perf_counter()
             if self.lane.update(image):
                 self.lane_at = now
+            self.signal.look(image, self.lane.lane, now)
             self.lane_ms = max((time.perf_counter() - begin) * 1000, self.lane_ms * 0.95)
 
         angle = pursuit_angle(self.lane.lane, self.config['lookahead_m'],
                               self.config['wheelbase_m'], self.config['camera_to_rear_axle_m'])
         steer = self.config['steer_center'] - self.config['steer_per_deg'] * angle
+        light = self.signal.light if now - self.signal.light_at < 1.5 else '-'
+        info = f'light={light}'
+        if self.signal.remaining is not None:
+            info += f' checker={self.signal.remaining:.2f}m'
+        info += f' {self.lane_ms:.0f} ms'
+        if self.started and self.config['red_stop'] and self.signal.should_stop(now):
+            return NEUTRAL[0], NEUTRAL[1], f'red_stop {info}'
         lost_for = now - self.lane_at
         if lost_for > self.config['lane_lost_stop_s']:
             return NEUTRAL[0], NEUTRAL[1], 'lane_lost'
         if not self.started:
-            return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f}, {self.lane_ms:.0f} ms)'
+            return NEUTRAL[0], NEUTRAL[1], f'ready (steer would be {steer:.0f}, {info})'
         state = 'lane_hold' if self.lane.lost_frames else 'lane'
-        return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f} {self.lane_ms:.0f} ms'
+        return steer, self.config['drive_speed'], f'{state} conf={self.lane.confidence:.2f} {info}'
 
     # ------------------------------------------------------------------ 30 Hz 제어 루프
     def control(self):

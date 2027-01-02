@@ -70,7 +70,7 @@ timeout -s INT 20 bash ~/hanyang_finals/orda.sh check
 timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 2>&1; grep -E "ready|lane|waiting|error" /tmp/orda_preview.log | sort | uniq -c | sort -rn | head -20
 ```
 
-출력 예: `preview ready (steer would be 89, 9 ms) | steer=90 speed=90`
+출력 예: `preview ready (steer would be 89, light=red checker=0.45m 9 ms) | steer=90 speed=90`
 
 | 나온 값 | 뜻과 할 일 |
 |---|---|
@@ -78,6 +78,8 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 | `ms`가 25 이하 | 젯슨 속도 충분 |
 | `ms`가 25~50 | 달릴 수는 있으나 사용자에게 알림. `nvpmodel -q`로 전원 모드를 확인해 함께 보고 |
 | `ms`가 50 이상 | 카메라(20 Hz)를 따라가지 못함. **주행하지 말고** 사용자에게 알림 |
+| `light=` `red`/`green`/`-` | 보이는 신호등 색(주황불이나 안 보이면 `-`). 신호등 앞에 차를 두고 색을 바꿔 가며 맞는지 확인 |
+| `checker=0.45m` | 카메라에서 체커보드까지 거리. 자로 잰 값과 5 cm 넘게 다르면 사용자에게 알림 |
 | `lane_lost`가 계속 | 카메라에 차선이 안 보이거나 카메라 각도가 바뀜. 카메라 화면을 확인 |
 | `waiting_camera`, `waiting_lidar`가 계속 | 해당 센서 입력 없음. 로그에서 오류 확인 |
 
@@ -100,7 +102,23 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 4. 정지가 잘 되는지 확인한 뒤 트랙 직선에 내려놓고 달립니다. 한 명이 옆에서 차를 잡을 준비를 합니다.
 5. 녹화(터미널 3): `bash ~/hanyang_finals/orda.sh record`
 
-빨간불, 라바콘, 방해차량에는 **아직 스스로 멈추지 않습니다.** 속도(`drive_speed`)는 99로 둡니다.
+빨간불이면 체커보드 앞에서 멈추고 초록불에 다시 출발합니다. 라바콘과 방해차량은 **아직 피하거나 멈추지 않습니다.** 속도(`drive_speed`)는 99로 둡니다.
+
+## 이미 설치한 차를 업데이트할 때
+
+```bash
+git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
+```
+
+- 그전에 `~/hanyang_finals/config/drive.yaml`의 `steer_per_deg`, `steer_center`, `stop_gap_m`을 적어 두고, 설치 후 다르면 옮겨 적습니다.
+- 예전의 수동주행 파일(`keyboard.py`, `manual_drive.sh`)은 쓰지 않기로 했으므로 되살리지 않습니다. 백업 폴더는 그대로 둡니다.
+- 설치 후 4~6단계를 다시 합니다.
+
+## 주행 후: 정지 위치 조정
+
+빨간불에서 멈춘 차의 앞 끝과 체커보드 사이를 자로 잽니다. 차 앞뒤가 모두 체커보드와 흰 선 사이에 들어와야 합니다.
+목표는 약 11 cm입니다. `drive.yaml`의 `stop_gap_m`을 (11 - 잰 값) cm만큼 늘립니다.
+예: 5 cm 앞에 섰으면 `0.11` → `0.17`. 18 cm 앞에 섰으면 `0.11` → `0.04`. 고친 뒤 `drive`를 다시 시작합니다.
 
 ## 주행 후: 조정한 값 저장
 

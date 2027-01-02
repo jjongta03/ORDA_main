@@ -11,4 +11,7 @@ track_drive:
     steer_per_deg: 2.2      # Larger turns more in corners (+ and - keys in start_key).
     steer_center: 90.0      # Steer command that drives straight ([ and ] keys in start_key).
     lane_lost_stop_s: 0.5   # Stop when the lane is not found for this long.
+    red_stop: true          # Stop before the checkerboard on a red light, go again on green.
+    stop_gap_m: 0.11        # Camera to checkerboard distance when stopped. Raise it to stop earlier.
+    stop_delay_s: 0.1       # Image delay plus the time the car needs to stop.
     # Add your own parameters here and declare them in TrackDrive.__init__.

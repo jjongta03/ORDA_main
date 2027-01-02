@@ -115,6 +115,14 @@ ros2 run hanyang_finals lidar_view
 직선을 먼저 맞추고 코너를 맞춥니다. 한 번에 2~3번만 누르고 다시 지켜보세요.
 주행 창에 나오는 `steer_per_deg`와 `steer_center` 값을 `config/drive.yaml`에 적어야 다음 실행에도 유지됩니다.
 
+## 빨간불 정지
+
+빨간불이면 체커보드와 흰 선 사이에 서고(`red_stop`), 같은 자리에서 초록불이 켜지면 다시 출발합니다. 주황불에는 서지 않습니다.
+
+- 멈췄을 때 차 앞 끝과 체커보드 사이가 약 11 cm면 알맞습니다. 너무 가까우면 `drive.yaml`의 `stop_gap_m`을 키우고, 멀면 줄입니다.
+- 초록불인데 출발하지 않으면 스페이스바를 누른 뒤 엔터를 누릅니다.
+- 끄려면 `red_stop: false`
+
 ## 녹화로 차선 인식 시험 (PC, ROS 없이 가능)
 
 ```bash
@@ -130,6 +138,7 @@ python tools/replay_lane.py bags/<녹화폴더> 결과.mp4
 |---|---|
 | `/home/huins/hanyang_finals/hanyang_finals/driving.py` | `compute_command(image, scan)`: 주행 판단 |
 | `/home/huins/hanyang_finals/hanyang_finals/lane.py` | 차선 인식, 조향 각도 계산, 카메라 보정값 |
+| `/home/huins/hanyang_finals/hanyang_finals/signal_stop.py` | 신호등 색, 체커보드 거리, 빨간불 정지 판단 |
 | `/home/huins/hanyang_finals/config/drive.yaml` | 주행 파라미터 |
 
 `compute_command(image, scan)`:
