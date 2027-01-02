@@ -11,7 +11,7 @@
 git clone -b lane-driving https://github.com/jjongta03/ORDA_main.git ~/ORDA_main
 bash ~/ORDA_main/hanyang_finals/orda.sh install
 ```
-→ 기존 `~/hanyang_finals`는 이름을 바꿔 보관하고 새 코드를 설치합니다. 이후 업데이트는 `git -C ~/ORDA_main pull` 다음에 `install`을 다시 실행합니다.
+→ 기존 `~/hanyang_finals`는 이름을 바꿔 보관하고 새 코드를 설치합니다. 이후 업데이트는 `git -C ~/ORDA_main pull` 다음에 `install`을 다시 실행합니다. 차에서 맞춰 `drive.yaml`에 저장한 값은 그대로 유지됩니다.
 
 | 명령 | 하는 일 |
 |---|---|

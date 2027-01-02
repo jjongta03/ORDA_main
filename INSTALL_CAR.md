@@ -110,7 +110,17 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
 ```
 
-- 그전에 `~/hanyang_finals/config/drive.yaml`의 `steer_per_deg`, `steer_center`, `stop_gap_m`을 적어 두고, 설치 후 다르면 옮겨 적습니다.
+`install`은 `~/hanyang_finals/config/drive.yaml`에 저장된 값을 새 설정으로 자동으로 옮기고, 유지한 값을 화면에 보여 줍니다.
+
+- **`pull` 전에** 현재 값과 직접 고친 코드가 있는지 확인해 사용자에게 보여 줍니다.
+  ```bash
+  cat ~/hanyang_finals/config/drive.yaml; git -C ~/ORDA_main status -s
+  diff -r -x build -x install -x log -x __pycache__ -x .git ~/ORDA_main/hanyang_finals ~/hanyang_finals
+  ```
+  - 차이가 `drive.yaml`의 숫자뿐이면 그대로 진행합니다.
+  - `.py` 파일도 고쳐져 있으면 진행하지 말고 차이를 사용자에게 보여 줍니다.
+  - 조정한 값이 `~/ORDA_main` 쪽 `drive.yaml`에만 저장돼 있으면, 그 값을 `~/hanyang_finals/config/drive.yaml`에 먼저 옮긴 뒤 `git -C ~/ORDA_main checkout -- hanyang_finals/config/drive.yaml`을 실행하고 진행합니다.
+- **설치 후** `grep -E "steer_per_deg|steer_center" ~/hanyang_finals/config/drive.yaml`로 값이 그대로인지 확인합니다.
 - 예전의 수동주행 파일(`keyboard.py`, `manual_drive.sh`)은 쓰지 않기로 했으므로 되살리지 않습니다. 백업 폴더는 그대로 둡니다.
 - 설치 후 4~6단계를 다시 합니다.
 
@@ -129,4 +139,4 @@ git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
 2. `~/hanyang_finals/config/drive.yaml`에서 그 두 줄의 숫자만 바꿉니다. 소수점은 유지합니다(`90.0`을 `90`으로 쓰면 오류).
 3. 바꾼 내용을 보여 주고, `drive`를 다시 시작하면 적용된다고 알려 줍니다. 다시 빌드할 필요는 없습니다.
 
-나중에 `install`을 다시 하면 이 값이 원래대로 돌아가므로, 새로 생긴 백업 폴더의 `drive.yaml`에서 두 값을 옮겨 적습니다.
+나중에 `install`을 다시 해도 이 값은 유지됩니다.
