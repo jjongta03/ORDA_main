@@ -40,8 +40,6 @@ TUNING = {
     'weaker': ('steer_per_deg', -0.1, 1.2, 3.5),
     'left': ('steer_center', -1.0, 80.0, 100.0),
     'right': ('steer_center', 1.0, 80.0, 100.0),
-    'inner': ('line_trace_m', 0.03, 0.0, 0.18),
-    'outer': ('line_trace_m', -0.03, 0.0, 0.18),
 }
 
 
@@ -156,8 +154,7 @@ class TrackDrive(Node):
             name, step, low, high = TUNING[message.data]
             self.config[name] = round(min(max(self.config[name] + step, low), high), 2)
             self.get_logger().info(f'조향 조정: steer_per_deg: {self.config["steer_per_deg"]}, '
-                                   f'steer_center: {self.config["steer_center"]}, '
-                                   f'line_trace_m: {self.config["line_trace_m"]} (유지하려면 drive.yaml에 적기)')
+                                   f'steer_center: {self.config["steer_center"]} (유지하려면 drive.yaml에 적기)')
 
     def scan_points(self, scan):
         """유효한 라이다 점을 차량 좌표(m)로: x 앞(+), y 왼쪽(+)."""
