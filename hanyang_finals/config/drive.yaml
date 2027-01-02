@@ -12,7 +12,7 @@ track_drive:
     steer_center: 90.0      # Steer command that drives straight ([ and ] keys in start_key).
     start_confidence: 0.5   # Lane confidence needed to start (5 frames in a row). Driving accepts less.
     lane_lost_stop_s: 0.5   # Stop when the lane is not found for this long.
-    inner_line_m: 0.0       # Lap 1: shift from the lane centre toward the inner line (0 centre, 0.18 on the line).
+    line_trace_m: 0.15      # Lap 1: shift from the lane centre toward the inner line (0 centre, 0.18 line exactly under the car).
     cone_hold_s: 4.0        # Stay centred this long after a cone beside the inner line leaves the view.
     cone_lidar: true        # Also look for cones beside the inner line with the LiDAR.
     cone_clear_s: 1.0       # Extra time near the lane centre after the LiDAR shows the cone is passed.

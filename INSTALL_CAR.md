@@ -131,7 +131,7 @@ timeout -s INT 25 bash ~/hanyang_finals/orda.sh preview > /tmp/orda_preview.log 
 4. 정지가 잘 되는지 확인한 뒤 트랙 직선에 내려놓고 달립니다. 한 명이 옆에서 차를 잡을 준비를 합니다.
 5. 녹화(터미널 3): `bash ~/hanyang_finals/orda.sh record`
 
-빨간불이면 체커보드 앞에서 멈추고 초록불에 다시 출발합니다. 체커보드 뒤 차로가 라바콘으로 막혀 있으면 초록 라바콘 사이로 들어갑니다. 방해차량은 **아직 피하거나 멈추지 않습니다.** 속도(`drive_speed`)는 99로 둡니다.
+1랩은 안쪽 선을 차 밑에 두고 달리고(`mode=line`), 라바콘 옆에서는 잠깐 중앙으로 피합니다. 빨간불에 체커보드에 도착하면 차로 중앙 주행(`mode=center`)으로 바뀝니다. 빨간불이면 체커보드 앞에서 멈추고 초록불에 다시 출발합니다. 체커보드 뒤 차로가 라바콘으로 막혀 있으면 초록 라바콘 사이로 들어갑니다. 방해차량은 **아직 피하거나 멈추지 않습니다.** 속도(`drive_speed`)는 99로 둡니다.
 
 ## 이미 설치한 차를 업데이트할 때
 
@@ -149,6 +149,7 @@ git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
   - 차이가 `drive.yaml`의 숫자뿐이면 그대로 진행합니다.
   - `.py` 파일도 고쳐져 있으면 진행하지 말고 차이를 사용자에게 보여 줍니다.
   - 조정한 값이 `~/ORDA_main` 쪽 `drive.yaml`에만 저장돼 있으면, 그 값을 `~/hanyang_finals/config/drive.yaml`에 먼저 옮긴 뒤 `git -C ~/ORDA_main checkout -- hanyang_finals/config/drive.yaml`을 실행하고 진행합니다.
+- 예전 설정 `inner_line_m`은 `line_trace_m`으로 바뀌었습니다. 설치할 때 `옮기지 않은 항목: inner_line_m`이 나오는 것은 정상이며, 새 기본값 0.15(라인트레이싱 켜짐)를 씁니다.
 - **설치 후** `grep -E "steer_per_deg|steer_center" ~/hanyang_finals/config/drive.yaml`로 값이 그대로인지 확인합니다.
 - 예전의 수동주행 파일(`keyboard.py`, `manual_drive.sh`)은 쓰지 않기로 했으므로 되살리지 않습니다. 백업 폴더는 그대로 둡니다.
 - 설치 후 4~6단계를 다시 합니다.
@@ -163,7 +164,7 @@ git -C ~/ORDA_main pull && bash ~/ORDA_main/hanyang_finals/orda.sh install
 
 `key` 창의 `+ - [ ] < >`로 바꾼 값은 프로그램을 끄면 사라집니다. 사용자가 "지금 값으로 저장해 줘"라고 하면:
 
-1. 사용자에게 `drive` 터미널에 마지막으로 나온 `steer_per_deg`, `steer_center`, `inner_line_m` 값을 묻습니다.
+1. 사용자에게 `drive` 터미널에 마지막으로 나온 `steer_per_deg`, `steer_center`, `line_trace_m` 값을 묻습니다.
    또는 로그에서 찾습니다: `grep -rhoE "\[[0-9.]+\] \[track_drive\]: 조향 조정.*" ~/.ros/log | sort | tail -1`
 2. `~/hanyang_finals/config/drive.yaml`에서 그 줄들의 숫자만 바꿉니다. 소수점은 유지합니다(`90.0`을 `90`으로 쓰면 오류).
 3. 바꾼 내용을 보여 주고, `drive`를 다시 시작하면 적용된다고 알려 줍니다. 다시 빌드할 필요는 없습니다.

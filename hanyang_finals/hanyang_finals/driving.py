@@ -32,6 +32,7 @@ from hanyang_finals.signal_stop import RedStop
 
 STEER_RANGE = (45, 135)
 SPEED_RANGE = (90, 119)
+LAP_MIN_S = 10.0            # 출발하고 이 시간이 지나 체커보드를 보면 한 바퀴를 돈 것
 START_FRAMES = 5            # 출발하려면 차선이 이만큼 연속으로 확실해야 함
 # start_key에서 보내는 조정: 이름 -> (파라미터, 변화량, 최소, 최대)
 TUNING = {
@@ -39,8 +40,8 @@ TUNING = {
     'weaker': ('steer_per_deg', -0.1, 1.2, 3.5),
     'left': ('steer_center', -1.0, 80.0, 100.0),
     'right': ('steer_center', 1.0, 80.0, 100.0),
-    'inner': ('inner_line_m', 0.03, 0.0, 0.18),
-    'outer': ('inner_line_m', -0.03, 0.0, 0.18),
+    'inner': ('line_trace_m', 0.03, 0.0, 0.18),
+    'outer': ('line_trace_m', -0.03, 0.0, 0.18),
 }
 
 
@@ -61,7 +62,7 @@ class TrackDrive(Node):
             'steer_center': 90.0,       # 직진할 때의 조향값 (start_key의 [ ] 키로 조정)
             'start_confidence': 0.5,    # 출발할 때 필요한 차선 신뢰도 (달리는 중에는 더 낮아도 됨)
             'lane_lost_stop_s': 0.5,    # 차선을 이 시간 넘게 놓치면 정지
-            'inner_line_m': 0.0,        # 1랩에서 차로 중앙보다 안쪽 선으로 붙는 거리 (0: 중앙, 0.18: 선 위)
+            'line_trace_m': 0.15,       # 1랩에서 차로 중앙보다 안쪽 선으로 붙는 거리 (0: 중앙, 0.18: 선이 정확히 차 가운데)
             'cone_hold_s': 4.0,         # 라바콘이 화면에서 사라진 뒤 차로 중앙을 유지하는 시간 (라이다가 못 봤을 때)
             'cone_lidar': True,         # 라이다로도 안쪽 선 옆 라바콘을 확인
             'cone_clear_s': 1.0,        # 라이다로 라바콘을 지나친 것을 확인한 뒤 기다리는 시간
@@ -86,7 +87,7 @@ class TrackDrive(Node):
         self.signal = RedStop(self.config['stop_gap_m'], self.config['stop_delay_s'])
         self.sure_frames = 0        # 차선이 연속으로 확실했던 영상 수
         self.lane_checked = False   # 출발 후 차선을 확실히 확인했으면 True
-        self.first_lap = True       # 빨간불 정지 후 다시 출발하면 False
+        self.first_lap = True       # True: 안쪽 선을 따라 달림, False: 차로 중앙
         self.inner = 0.0            # 지금 목표로 하는 안쪽 이동 거리 (m)
         self.inner_at = -math.inf
         self.cone_camera_at = self.cone_lidar_at = -math.inf    # 안쪽 선 옆 라바콘을 마지막으로 본 시각
@@ -107,6 +108,7 @@ class TrackDrive(Node):
         self.wheels = deque([0.0] * (delay + 1), maxlen=delay + 1)
         self.lane_ms = 0.0          # 영상 처리 시간 (최근 가장 느린 값, 서서히 줄어듦)
         self.started = not self.config['wait_for_start']
+        self.started_at = time.monotonic()
 
         self.motor_pub = None
         if self.config['enable_motion']:
@@ -145,6 +147,7 @@ class TrackDrive(Node):
                 self.signal.reset()
                 self.sure_frames, self.lane_checked = 0, False
                 self.first_lap, self.inner = True, 0.0
+                self.started_at = time.monotonic()
                 self.lane_image, self.lane_at = None, -math.inf
             self.get_logger().info('출발' if self.started else '정지')
 
@@ -154,7 +157,7 @@ class TrackDrive(Node):
             self.config[name] = round(min(max(self.config[name] + step, low), high), 2)
             self.get_logger().info(f'조향 조정: steer_per_deg: {self.config["steer_per_deg"]}, '
                                    f'steer_center: {self.config["steer_center"]}, '
-                                   f'inner_line_m: {self.config["inner_line_m"]} (유지하려면 drive.yaml에 적기)')
+                                   f'line_trace_m: {self.config["line_trace_m"]} (유지하려면 drive.yaml에 적기)')
 
     def scan_points(self, scan):
         """유효한 라이다 점을 차량 좌표(m)로: x 앞(+), y 왼쪽(+)."""
@@ -174,12 +177,20 @@ class TrackDrive(Node):
         return not passed and now - self.cone_camera_at < self.config['cone_hold_s']
 
     def inner_offset(self, now):
-        """1랩에서 안쪽 선 쪽으로 붙을 거리(m). 라바콘 옆에서는 차로 중앙(0)으로, 체커보드 앞에서는 조금 오른쪽(-)으로."""
-        target = self.config['inner_line_m']
-        if (not self.started or not self.first_lap or self.cone_near(now)
-                or self.signal.remaining is not None):
-            target = 0.0
-        if self.started and self.config['cone_road'] and self.signal.remaining is not None:
+        """차로 중앙에서 왼쪽으로 옮겨 달릴 거리(m).
+
+        1랩(line): 안쪽 선을 차 밑에 두고 달림. 라바콘이 가깝거나 빨간불이 보이는 동안은 중앙(0).
+        빨간불이 켜진 체커보드에 오거나 한 바퀴를 돌면 중앙 주행(center)으로 바뀌고, 다시 출발할 때까지 유지.
+        """
+        signal = self.signal
+        red = signal.light == 'red' and now - signal.light_at < 1.5
+        at_checker = signal.remaining is not None
+        if at_checker and (red or now - self.started_at > LAP_MIN_S):
+            self.first_lap = False
+        target = 0.0
+        if self.started and self.first_lap and not red and not self.cone_near(now):
+            target = self.config['line_trace_m']
+        if self.started and self.config['cone_road'] and at_checker and not self.first_lap:
             target = -self.config['cone_side_m']
         step = min(now - self.inner_at, 0.1)
         self.inner_at = now
@@ -258,7 +269,7 @@ class TrackDrive(Node):
         return steer, self.config['cone_speed'], f'cone_road {info}'
 
     def compute_command(self, image, scan):
-        """차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지, 차로가 막혔으면 라바콘 길로. 반환: (steer, speed, state)
+        """1랩은 안쪽 선, 그 뒤는 차로 중앙을 따라 주행하고 빨간불이면 체커보드 앞에서 정지, 차로가 막혔으면 라바콘 길로. 반환: (steer, speed, state)
 
         image: 최신 카메라 영상 (numpy, BGR, 640x480)
         scan:  최신 sensor_msgs/LaserScan (안쪽 선 옆 라바콘 확인에 씀)
@@ -299,7 +310,7 @@ class TrackDrive(Node):
                               self.inner_offset(now))
         steer = self.config['steer_center'] - self.config['steer_per_deg'] * angle
         light = self.signal.light if now - self.signal.light_at < 1.5 else '-'
-        info = f'light={light}'
+        info = f'mode={"line" if self.first_lap else "center"} light={light}'
         if self.signal.remaining is not None:
             info += f' checker={self.signal.remaining:.2f}m'
         seen = [name for name, at in (('camera', self.cone_camera_at), ('lidar', self.cone_lidar_at)) if now - at < 0.3]
